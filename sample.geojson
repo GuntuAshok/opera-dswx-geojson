@@ -1,0 +1,59 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [79.22, 16.57],
+            [79.29, 16.57],
+            [79.29, 16.63],
+            [79.22, 16.63],
+            [79.22, 16.57]
+          ]
+        ]
+      },
+      "properties": {
+        "name": "Nagarjuna Sagar Reservoir"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [81.735, 16.945],
+            [81.765, 16.945],
+            [81.765, 16.995],
+            [81.735, 16.995],
+            [81.735, 16.945]
+          ]
+        ]
+      },
+      "properties": {
+        "name": "Godavari Upstream Dowleswaram"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [79.0, 16.4],
+            [80.3, 16.4],
+            [80.3, 16.5],
+            [79.0, 16.5],
+            [79.0, 16.4]
+          ]
+        ]
+      },
+      "properties": {
+        "name": "Multi Grid Overlap Test"
+      }
+    }
+  ]
+}
