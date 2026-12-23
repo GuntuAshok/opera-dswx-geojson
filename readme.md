@@ -18,57 +18,18 @@ You give it a **GeoJSON** file of your waterbodies (lakes, reservoirs, wetlands)
 
 You do **not** need to install Python or Git beforehand. We use a lightweight helper called `uv` that sets everything up automatically (using Python 3.12 for best compatibility).
 
-> **Note:** Replace `<your-username>` in the commands below with the GitHub username hosting this tool.
 
 ### Windows
 
-1. **Open PowerShell** (click the Start menu, type **PowerShell**, and open it).
-
-2. **Install `uv`** by pasting this line and pressing Enter:
-
    ```powershell
-   powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+   uv tool install --python 3.12 https://github.com/guntuashok/opera-dswx-geojson/archive/refs/heads/main.zip
    ```
-
-   *(If your work computer blocks PowerShell scripts, run this instead: `winget install --id=astral-sh.uv -e`)*
-
-3. **Close and reopen PowerShell**, then install the tool:
-
-   ```powershell
-   uv tool install --python 3.12 https://github.com/<your-username>/opera-dswx-geojson/archive/refs/heads/main.zip
-   ```
-
-4. **Check that it works:**
-
-   ```powershell
-   dswx --help
-   ```
-
-   *(If PowerShell says the command is not recognized, run `uv tool update-shell`, close PowerShell, open a new window, and try again.)*
 
 ### Linux
 
-1. **Open your Terminal** and install `uv`:
-
-   ```bash
-   curl -LsSf https://astral.sh/uv/install.sh | sh
-   ```
-
-   *(If `curl` is not installed, use: `wget -qO- https://astral.sh/uv/install.sh | sh`)*
-
-2. **Close and reopen your Terminal**, then install the tool:
-
    ```bash
    uv tool install --python 3.12 https://github.com/<your-username>/opera-dswx-geojson/archive/refs/heads/main.zip
    ```
-
-3. **Check that it works:**
-
-   ```bash
-   dswx --help
-   ```
-
-   *(If your terminal says the command is not found, run `uv tool update-shell`, reopen your terminal, and try again.)*
 
 ### Updating or Uninstalling Later
 
