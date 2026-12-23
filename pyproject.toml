@@ -25,7 +25,7 @@ dev = [
 ]
 
 [project.scripts]
-opera-dswx-geojson = "opera_dswx_geojson.cli:main"
+dswx = "opera_dswx_geojson.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/opera_dswx_geojson"]
