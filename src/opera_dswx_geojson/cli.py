@@ -31,14 +31,14 @@ HOW IT WORKS (UNDER THE HOOD)
 -----------------------------
   1. Reads Only Your Area (No Full Satellite Downloads)
      Searches NASA's archive for optical water maps (DSWx-HLS: Sentinel-2 & Landsat 8/9)
-     and radar water maps (DSWx-S1: Sentinel-1) in your date range, and fetches only the
-     pixels covering each polygon.
+     and radar water maps (DSWx-S1: Sentinel-1) in your date range(s), and fetches only
+     the pixels covering each polygon.
 
   2. How Pixels Are Counted (30 m resolution)
      - DSWx-HLS (optical): Water = Open Water (1), Partial Surface Water (2).
                            Invalid = Clouds, cloud shadows, snow/ice, ocean, or empty edges.
      - DSWx-S1  (radar):   Water = Open Water (1), Inundated Vegetation (3).
-                           Invalid = Terrain/radar shadows, ocean, or empty edges.
+                           Invalid = HAND mask, terrain/radar shadows, ocean, or empty edges.
 
   3. Smart Handling of Duplicates, Overlaps & Large Water Bodies
      - Latest version only: If NASA reprocessed the same satellite pass within
@@ -56,9 +56,10 @@ HOW IT WORKS (UNDER THE HOOD)
 OUTPUT FILES
 ------------
   - Main CSV (<input>_dswx.csv or -o <path>):
-      Spreadsheet-ready table with one row per polygon and date. For split polygons,
-      includes the joined total, time gap ('time_diff_hours'), and exact details of
-      which parts and satellite images were combined ('joined_parts_detail').
+      Spreadsheet-ready table with one row per polygon and date across all requested
+      date ranges. For split polygons, includes the joined total, time gap
+      ('time_diff_hours'), and exact details of which parts and satellite images were
+      combined ('joined_parts_detail').
   - Split Polygon CSVs (<output>_splits/):
       Created automatically only when a polygon crosses grid borders:
         * <polygon>_part1.csv, <polygon>_part2.csv, ...  (1 CSV per split part)
@@ -70,25 +71,79 @@ OUTPUT FILES
 \b
 EXAMPLES
 --------
-  # Guided mode (asks you for the GeoJSON file and dates step-by-step)
-  opera-dswx-geojson
+  # Guided mode (asks you for the GeoJSON file and date range(s) step-by-step)
+  dswx
 
-  # Standard run (creates lakes_dswx.csv using both HLS and S1 maps)
-  opera-dswx-geojson -i lakes.geojson --from-date 2026-05-01 --to-date 2026-05-31
+  # Single date window (creates lakes_dswx.csv using both HLS and S1 maps)
+  dswx -i lakes.geojson --date-range 2026-05-01 2026-05-31
+
+  # Multiple date windows in one command (e.g., year-on-year comparison)
+  dswx -i lakes.geojson --date-range 2025-05-01 2025-05-31 --date-range 2026-05-01 2026-05-31
 
   # Custom output path, optical (HLS) only, 2-day join window, and save clipped maps
-  opera-dswx-geojson -i lakes.geojson -o out/lakes.csv --from-date 2026-05-01 \\
-                     --to-date 2026-06-30 --source hls --join-tolerance-days 2 \\
-                     --download-rasters
+  dswx -i lakes.geojson -o out/lakes.csv --date-range 2026-05-01 2026-06-30 \\
+       --source hls --join-tolerance-days 2 --download-rasters
 """
 
 
-def validate_date(ctx: click.Context, param: click.Parameter, value: str) -> str:
+def parse_date_str(value: str) -> datetime:
     try:
-        datetime.strptime(value, "%Y-%m-%d")
+        return datetime.strptime(value.strip(), "%Y-%m-%d")
     except ValueError as exc:
-        raise click.BadParameter("Date must be in YYYY-MM-DD format (e.g., 2026-05-01).") from exc
-    return value
+        raise click.BadParameter(
+            f"Invalid date '{value}'. Date must be in YYYY-MM-DD format (e.g., 2026-05-01)."
+        ) from exc
+
+
+def validate_date_ranges(
+    ctx: click.Context,
+    param: click.Parameter,
+    value: tuple[tuple[str, str], ...],
+) -> tuple[tuple[str, str], ...]:
+    validated: list[tuple[str, str]] = []
+    for start_str, end_str in value:
+        start_dt = parse_date_str(start_str)
+        end_dt = parse_date_str(end_str)
+        if start_dt > end_dt:
+            raise click.BadParameter(
+                f"Start date '{start_str}' cannot be after end date '{end_str}'."
+            )
+        validated.append((start_str.strip(), end_str.strip()))
+    return tuple(validated)
+
+
+def prompt_date_ranges() -> list[tuple[str, str]]:
+    """Interactive guided prompt for one or more (start, end) date windows."""
+    ranges: list[tuple[str, str]] = []
+    while True:
+        idx = len(ranges) + 1
+        prefix = f"Date range #{idx} - " if ranges else ""
+        while True:
+            start_str = click.prompt(f"{prefix}From date (YYYY-MM-DD)", type=str).strip()
+            try:
+                start_dt = parse_date_str(start_str)
+                break
+            except click.BadParameter as exc:
+                console.print(f"[red]{exc.format_message()}[/red]")
+
+        while True:
+            end_str = click.prompt(f"{prefix}To date (YYYY-MM-DD)", type=str).strip()
+            try:
+                end_dt = parse_date_str(end_str)
+            except click.BadParameter as exc:
+                console.print(f"[red]{exc.format_message()}[/red]")
+                continue
+            if start_dt > end_dt:
+                console.print(
+                    f"[red]End date '{end_str}' cannot be before start date '{start_str}'.[/red]"
+                )
+                continue
+            break
+
+        ranges.append((start_str, end_str))
+        if not click.confirm("Add another date range?", default=False):
+            break
+    return ranges
 
 
 def validate_non_negative(ctx: click.Context, param: click.Parameter, value: float) -> float:
@@ -115,16 +170,17 @@ def validate_non_negative(ctx: click.Context, param: click.Parameter, value: flo
     help="Where to save the output CSV table (defaults to <input>_dswx.csv).",
 )
 @click.option(
-    "--from-date",
-    prompt="From date (YYYY-MM-DD)",
-    callback=validate_date,
-    help="Start date to search, in YYYY-MM-DD format.",
-)
-@click.option(
-    "--to-date",
-    prompt="To date (YYYY-MM-DD)",
-    callback=validate_date,
-    help="End date to search, in YYYY-MM-DD format.",
+    "--date-range",
+    "date_ranges",
+    type=(str, str),
+    multiple=True,
+    callback=validate_date_ranges,
+    metavar="START END",
+    help=(
+        "Date window in YYYY-MM-DD YYYY-MM-DD format. Repeat this option to query multiple "
+        "separate windows in one run (e.g., --date-range 2025-05-01 2025-05-31 "
+        "--date-range 2026-05-01 2026-05-31)."
+    ),
 )
 @click.option(
     "--source",
@@ -166,25 +222,25 @@ def validate_non_negative(ctx: click.Context, param: click.Parameter, value: flo
 def main(
     input_path: Path,
     output_path: Path | None,
-    from_date: str,
-    to_date: str,
+    date_ranges: tuple[tuple[str, str], ...],
     sources: tuple[str, ...],
     dedup_tolerance_minutes: float,
     join_tolerance_days: float,
     download_rasters: bool,
     raster_dir: Path | None,
 ) -> None:
-    if datetime.strptime(from_date, "%Y-%m-%d") > datetime.strptime(to_date, "%Y-%m-%d"):
-        raise click.BadParameter("'from-date' cannot be after 'to-date'.")
+    resolved_date_ranges = list(date_ranges) if date_ranges else prompt_date_ranges()
 
     if output_path is None:
         output_path = input_path.with_name(f"{input_path.stem}_dswx.csv")
 
     selected_sources = [s.lower() for s in dict.fromkeys(sources)]
+    windows_display = ", ".join(f"{start} -> {end}" for start, end in resolved_date_ranges)
+    window_label = "Date Windows:" if len(resolved_date_ranges) > 1 else "Date Window: "
 
     console.print(f"[bold cyan]Input GeoJSON:[/bold cyan]  {input_path}")
     console.print(f"[bold cyan]Output CSV:[/bold cyan]     {output_path}")
-    console.print(f"[bold cyan]Date Window:[/bold cyan]    {from_date} -> {to_date}")
+    console.print(f"[bold cyan]{window_label}[/bold cyan]   {windows_display}")
     console.print(f"[bold cyan]Sources:[/bold cyan]        {', '.join(s.upper() for s in selected_sources)}")
     console.print(f"[bold cyan]Dedup Window:[/bold cyan]   {dedup_tolerance_minutes:g} min")
     console.print(f"[bold cyan]Join Window:[/bold cyan]    {join_tolerance_days:g} days (highest valid coverage first)")
@@ -194,8 +250,7 @@ def main(
         stats = process_geojson(
             input_path=input_path,
             output_path=output_path,
-            from_date=from_date,
-            to_date=to_date,
+            date_ranges=resolved_date_ranges,
             sources=selected_sources,
             dedup_tolerance_minutes=dedup_tolerance_minutes,
             join_tolerance_days=join_tolerance_days,
