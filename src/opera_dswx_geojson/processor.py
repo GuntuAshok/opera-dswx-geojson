@@ -359,43 +359,48 @@ def extract_processing_datetime(granule: Any, granule_id: str) -> datetime:
 
 def search_granules_for_polygon(
     geom_wgs84: BaseGeometry,
-    from_date: str,
-    to_date: str,
+    date_ranges: list[tuple[str, str]],
     sources: list[str],
 ) -> list[GranuleHit]:
-    """Query NASA CMR via earthaccess for OPERA DSWx-HLS and/or DSWx-S1 granules."""
+    """Query NASA CMR via earthaccess across one or more (from_date, to_date) windows."""
     minx, miny, maxx, maxy = force_2d(geom_wgs84).bounds
-    temporal_range = (f"{from_date}T00:00:00", f"{to_date}T23:59:59")
     hits: list[GranuleHit] = []
+    seen_granules: set[tuple[str, str]] = set()
 
-    for src in sources:
-        short_name = COLLECTIONS[src]
-        results = earthaccess.search_data(
-            short_name=short_name,
-            bounding_box=(minx, miny, maxx, maxy),
-            temporal=temporal_range,
-        )
-        for item in results:
-            umm = item.get("umm", {}) if isinstance(item, dict) else {}
-            meta = item.get("meta", {}) if isinstance(item, dict) else {}
-            granule_id = umm.get("GranuleUR") or meta.get("native-id") or "UNKNOWN"
-            wtr_url = extract_wtr_url(item)
-            if not wtr_url:
-                continue
-            acq_dt = extract_acquisition_datetime(item, granule_id)
-            if acq_dt is None:
-                continue
-            hits.append(
-                GranuleHit(
-                    granule_id=granule_id,
-                    collection_key=src,
-                    mgrs_tile=extract_mgrs_tile(granule_id),
-                    sensor=extract_sensor(granule_id),
-                    acquisition_dt=acq_dt,
-                    processing_dt=extract_processing_datetime(item, granule_id),
-                    wtr_url=wtr_url,
-                )
+    for from_date, to_date in date_ranges:
+        temporal_range = (f"{from_date}T00:00:00", f"{to_date}T23:59:59")
+        for src in sources:
+            short_name = COLLECTIONS[src]
+            results = earthaccess.search_data(
+                short_name=short_name,
+                bounding_box=(minx, miny, maxx, maxy),
+                temporal=temporal_range,
             )
+            for item in results:
+                umm = item.get("umm", {}) if isinstance(item, dict) else {}
+                meta = item.get("meta", {}) if isinstance(item, dict) else {}
+                granule_id = umm.get("GranuleUR") or meta.get("native-id") or "UNKNOWN"
+                dedup_key = (src, granule_id)
+                if dedup_key in seen_granules:
+                    continue
+                wtr_url = extract_wtr_url(item)
+                if not wtr_url:
+                    continue
+                acq_dt = extract_acquisition_datetime(item, granule_id)
+                if acq_dt is None:
+                    continue
+                seen_granules.add(dedup_key)
+                hits.append(
+                    GranuleHit(
+                        granule_id=granule_id,
+                        collection_key=src,
+                        mgrs_tile=extract_mgrs_tile(granule_id),
+                        sensor=extract_sensor(granule_id),
+                        acquisition_dt=acq_dt,
+                        processing_dt=extract_processing_datetime(item, granule_id),
+                        wtr_url=wtr_url,
+                    )
+                )
 
     hits.sort(key=lambda h: (h.acquisition_dt, h.collection_key, h.granule_id))
     return hits
@@ -1078,8 +1083,7 @@ def format_joined_parts_detail(part_records: list[tuple[PolygonPart, Observation
 def process_geojson(
     input_path: Path,
     output_path: Path,
-    from_date: str,
-    to_date: str,
+    date_ranges: list[tuple[str, str]],
     sources: list[str],
     dedup_tolerance_minutes: float = DEFAULT_DEDUP_TOLERANCE_MINUTES,
     join_tolerance_days: float = DEFAULT_JOIN_TOLERANCE_DAYS,
@@ -1088,15 +1092,21 @@ def process_geojson(
     progress_callback: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """
-    Process all polygons in input_path (GeoJSON FeatureCollection) and write CSV output.
-    For polygons spanning multiple MGRS tiles, additionally writes one CSV per split part
-    and one dedicated joined CSV under <output_stem>_splits/.
+    Process all polygons in input_path (GeoJSON FeatureCollection) across one or more
+    date_ranges and write combined CSV output. For polygons spanning multiple MGRS tiles,
+    additionally writes one CSV per split part and one dedicated joined CSV under
+    <output_stem>_splits/.
     """
+    if not date_ranges:
+        raise ValueError("At least one (from_date, to_date) date range must be provided.")
+
     with input_path.open("r", encoding="utf-8") as f:
         fc = json.load(f)
 
     if fc.get("type") != "FeatureCollection" or not isinstance(fc.get("features"), list):
         raise ValueError("Input file must be a valid GeoJSON FeatureCollection.")
+
+    features = [feat for feat in fc["features"] if feat.get("geometry")]
 
     auth = earthaccess.login(persist=True)
     if not auth.authenticated:
@@ -1117,7 +1127,7 @@ def process_geojson(
     # Collect union of user property keys in first-seen order
     user_prop_keys_main: list[str] = ["name"]
     user_prop_keys_split: list[str] = ["name"]
-    for feature in fc["features"]:
+    for feature in features:
         props = feature.get("properties") or {}
         for k in props:
             if k != "name" and k not in reserved_main and k not in user_prop_keys_main:
@@ -1130,7 +1140,7 @@ def process_geojson(
     used_slugs: dict[str, int] = {}
 
     stats: dict[str, Any] = {
-        "polygons_total": len(fc["features"]),
+        "polygons_total": len(features),
         "polygons_single_or_overlap": 0,
         "polygons_split": 0,
         "polygons_no_data": 0,
@@ -1147,13 +1157,10 @@ def process_geojson(
         gdal_env = build_gdal_env_options(Path(tmp_dir_str))
 
         with rasterio.Env(**gdal_env):
-            for idx, feature in enumerate(fc["features"], start=1):
+            for idx, feature in enumerate(features, start=1):
                 raw_props = feature.get("properties") or {}
                 poly_name = str(raw_props.get("name") or f"Polygon {idx}")
-                geom_dict = feature.get("geometry")
-
-                if not geom_dict:
-                    continue
+                geom_dict = feature["geometry"]
 
                 geom_wgs84 = force_2d(shape(geom_dict))
                 if geom_wgs84.geom_type not in ("Polygon", "MultiPolygon"):
@@ -1179,9 +1186,9 @@ def process_geojson(
                         f"({area_sqm:,.1f} m²)..."
                     )
 
-                hits = search_granules_for_polygon(geom_wgs84, from_date, to_date, sources)
+                hits = search_granules_for_polygon(geom_wgs84, date_ranges, sources)
 
-                # Case 1: No granules found in requested date range
+                # Case 1: No granules found in any requested date range
                 if not hits:
                     stats["polygons_no_data"] += 1
                     stats["records_emitted"] += 1
@@ -1208,6 +1215,39 @@ def process_geojson(
                     continue
 
                 tile_meta = inspect_tile_metadata(hits)
+
+                # Guard against transient auth/network failures where CMR returned hits
+                # but none of the remote COG headers could be opened.
+                if not tile_meta:
+                    stats["granule_read_errors"] += 1
+                    stats["records_emitted"] += 1
+                    if progress_callback:
+                        progress_callback(
+                            f"  [red]Skipping '{poly_name}': failed to read remote image headers "
+                            f"for all returned granules[/red]"
+                        )
+                    main_rows.append(
+                        {
+                            **base_main,
+                            "product": "",
+                            "datetime_utc": "",
+                            "time_diff_hours": "",
+                            "parts_joined": 0,
+                            "polygon_area_sqm": area_sqm,
+                            "water_spread_area_sqm": "",
+                            "invalid_coverage_sqm": "",
+                            "invalid_coverage_pct": "",
+                            "valid_coverage_pct": "",
+                            "tiles_used": "; ".join(sorted({h.mgrs_tile for h in hits})),
+                            "granules_used": "",
+                            "joined_parts_detail": "",
+                            "raster_files": "",
+                            "skipped": "true",
+                            "skip_reason": "read_error",
+                        }
+                    )
+                    continue
+
                 covering_tiles = find_covering_tiles(geom_wgs84, tile_meta)
 
                 # Case 2: Polygon fully covered by >= 1 MGRS tile (single tile OR overlap zone)
@@ -1293,7 +1333,7 @@ def process_geojson(
                     if progress_callback:
                         progress_callback(
                             f"  [yellow]Skipping '{poly_name}': available tiles leave "
-                            f"{uncovered_area:,.1f} m² uncovered in requested date window[/yellow]"
+                            f"{uncovered_area:,.1f} m² uncovered in requested date window(s)[/yellow]"
                         )
                     main_rows.append(
                         {
