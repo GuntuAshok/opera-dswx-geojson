@@ -67,7 +67,7 @@ For every observation, `dswx` reports two separate Water Spread Area metrics in 
 
 ### 2.4 Percentage Normalization
 
-All percentage columns—`clear_wsa_pct`, `all_wsa_pct`, `valid_coverage_pct`, and `invalid_coverage_pct`—are computed relative to the **total number of pixels inside the polygon** ($N_{\text{total}}$):
+All percentage columns—`clear_wsa_pct`, `all_wsa_pct`, `valid_coverage_pct`, and `invalid_coverage_pct`—are computed relative to the **total number of pixels inside the polygon**
 
 ---
 
