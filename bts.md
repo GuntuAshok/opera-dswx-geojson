@@ -22,7 +22,7 @@ Both products integrated by `dswx` share a uniform **30-meter spatial resolution
 | **Cloud / Solar Dependency** | Obstructed by clouds, cloud shadows, and snow/ice; daylight-dependent | All-weather; penetrates cloud cover and operates independent of solar illumination |
 | **Secondary Water Class** | **Partial Surface Water (`2`)** — mixed water/non-water pixels along shorelines, shallow fringes, or narrow channels | **Inundated Vegetation (`3`)** — standing water beneath emergent or woody vegetation canopies |
 | **Key Product Layers** | 10 COG layers (`B01`–`B10`), including `B01_WTR` (water), binary water, confidence, diagnostic, cloud/shadow, terrain shadow, land cover, and DEM | Multi-band COG set including `B01_WTR` (water), `B02_BWTR` (binary water), `B03_CONF` (confidence), and `B04_DIAG` (diagnostic) |
-| **Operational Constraints** | Cloud/shadow obscuration; inherited HLS Fmask caveats (see Section 2.2); cannot observe water beneath dense closed canopies | Designed for open inland waterbodies $>3\text{ ha}$ and $>200\text{ m}$ wide; topographic masking in steep terrain (HAND and layover/shadow masks) |
+| **Operational Constraints** | Cloud/shadow obscuration; cannot observe water beneath dense closed canopies | Designed for open inland waterbodies $>3\text{ ha}$ and $>200\text{ m}$ wide; topographic masking in steep terrain (HAND and layover/shadow masks) |
 
 ---
 
@@ -68,16 +68,6 @@ For every observation, `dswx` reports two separate Water Spread Area metrics in 
 ### 2.4 Percentage Normalization
 
 All percentage columns—`clear_wsa_pct`, `all_wsa_pct`, `valid_coverage_pct`, and `invalid_coverage_pct`—are computed relative to the **total number of pixels inside the polygon** ($N_{\text{total}}$):
-
-$$\text{clear\_wsa\_pct} = \frac{N_{\text{clear\_water}}}{N_{\text{total}}} \times 100, \qquad \text{all\_wsa\_pct} = \frac{N_{\text{all\_water}}}{N_{\text{total}}} \times 100$$
-
-$$\text{valid\_coverage\_pct} = \frac{N_{\text{valid}}}{N_{\text{total}}} \times 100, \qquad \text{invalid\_coverage\_pct} = \frac{N_{\text{invalid}}}{N_{\text{total}}} \times 100$$
-
-where $N_{\text{valid}}$ counts classes `(0, 1, 2)` for DSWx-HLS and `(0, 1, 3)` for DSWx-S1, and $N_{\text{invalid}} = N_{\text{total}} - N_{\text{valid}}$. This guarantees:
-
-$$\text{clear\_wsa\_pct} \le \text{all\_wsa\_pct} \le \text{valid\_coverage\_pct} \le 100\%$$
-
-Normalizing against $N_{\text{total}}$ rather than $N_{\text{valid}}$ prevents artificially inflated water percentages on heavily clouded dates where only a small cloud-free gap over the central water pool is visible.
 
 ---
 
